@@ -1,0 +1,88 @@
+{
+  "processos": [
+    {
+      "id": 1,
+      "chegada": 0,
+      "prioridade": 2,
+      "threads": [
+        {
+          "id": 1,
+          "passos": [
+            {"tipo": "CPU", "duracao": 25}
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "chegada": 1,
+      "prioridade": 0,
+      "threads": [
+        {
+          "id": 2,
+          "passos": [
+            {"tipo": "CPU", "duracao": 40}
+          ]
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "chegada": 3,
+      "prioridade": 1,
+      "threads": [
+        {
+          "id": 3,
+          "passos": [
+            {"tipo": "CPU", "duracao": 15}
+          ]
+        },
+        {
+          "id": 4,
+          "passos": [
+            {"tipo": "CPU", "duracao": 10}
+          ]
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "chegada": 5,
+      "prioridade": 3,
+      "threads": [
+        {
+          "id": 5,
+          "passos": [
+            {"tipo": "CPU", "duracao": 20}
+          ]
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "chegada": 7,
+      "prioridade": 2,
+      "threads": [
+        {
+          "id": 6,
+          "passos": [
+            {"tipo": "CPU", "duracao": 12}
+          ]
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "chegada": 10,
+      "prioridade": 1,
+      "threads": [
+        {
+          "id": 7,
+          "passos": [
+            {"tipo": "CPU", "duracao": 30}
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "processos": [
+    {
+      "id": 1,
+      "chegada": 0,
+      "prioridade": 1,
+      "threads": [
+        {
+          "id": 1,
+          "passos": [
+            {"tipo": "CPU", "duracao": 4}
+          ]
+        },
+        {
+          "id": 2,
+          "passos": [
+            {"tipo": "CPU", "duracao": 2}
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "chegada": 2,
+      "prioridade": 3,
+      "threads": [
+        {
+          "id": 3,
+          "passos": [
+            {"tipo": "CPU", "duracao": 3}
+          ]
+        }
+      ]
+    }
+  ]
+}
