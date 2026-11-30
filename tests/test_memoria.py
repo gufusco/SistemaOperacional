@@ -33,8 +33,9 @@ class TestMemoriaPaginada(unittest.TestCase):
             tamanho_pagina=4, molduras=2, tempo_falta_pagina=2,
         )
         self.assertEqual(metricas.faltas_pagina, 2)
-        self.assertEqual(sistema.processos[1].pcb.espaco_enderecamento.quadro(1), 0)
-        self.assertEqual(sistema.processos[1].pcb.espaco_enderecamento.quadro(2), 1)
+        log = "\n".join(sistema.simulacao.log.linhas())
+        self.assertIn("PAGINA_CARREGADA processo=1 pagina=1 quadro=0", log)
+        self.assertIn("PAGINA_CARREGADA processo=1 pagina=2 quadro=1", log)
 
     def test_fifo_substitui_na_ordem_de_carga(self):
         sistema, metricas = executar(
@@ -78,10 +79,9 @@ class TestMemoriaPaginada(unittest.TestCase):
 
         self.assertEqual(metricas.referencias_totais, 2)
         self.assertEqual(metricas.faltas_pagina, 2)
-        tabela_um = sistema.processos[1].pcb.espaco_enderecamento
-        tabela_dois = sistema.processos[2].pcb.espaco_enderecamento
-        self.assertEqual(tabela_um.quadro(0), 0)
-        self.assertEqual(tabela_dois.quadro(0), 1)
+        log = "\n".join(sistema.simulacao.log.linhas())
+        self.assertIn("PAGINA_CARREGADA processo=1 pagina=0 quadro=0", log)
+        self.assertIn("PAGINA_CARREGADA processo=2 pagina=0 quadro=1", log)
 
     def test_execucoes_identicas_geram_logs_identicos(self):
         passos = [{"tipo": "MEM", "endereco": endereco} for endereco in (0, 4, 8, 0)]

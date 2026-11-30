@@ -8,28 +8,28 @@ Status: 60% estimado
 | Item | Status | Localização | Testes |
 |------|--------|-------------|--------|
 | Repositório estruturado (pastas, Git) | ✓ Completo | / | N/A |
-| Simulador de eventos discretos (relógio, fila, log) | ✓ Completo | `simulador/nucleo.py` | `tests/test_nucleo.py` (19 testes) |
-| Modelos de processos e threads (PCB, TCB, Estado) | ✓ Completo | `simulador/processos.py` | `tests/test_processos.py` (23 testes) |
+| Simulador de eventos discretos (relógio, fila, log) | ✓ Completo | `simulador/nucleo.py` | `tests/test_nucleo.py` (22 testes) |
+| Modelos de processos e threads (PCB, TCB, Estado) | ✓ Completo | `simulador/processos.py` | `tests/test_processos.py` (26 testes) |
 | Transições de estado validadas | ✓ Completo | `simulador/processos.py::mudar_estado()` | Validadas em testes |
-| Política FCFS | ✓ Completo | `simulador/escalonamento.py::PoliticaFCFS` | `tests/test_escalonamento.py` (15 testes) |
+| Política FCFS | ✓ Completo | `simulador/escalonamento.py::PoliticaFCFS` | `tests/test_escalonamento.py` (22 testes) |
 | Política Round-Robin com quantum | ✓ Completo | `simulador/escalonamento.py::PoliticaRoundRobin` | Validada em testes |
 | Política Prioridade Preemptiva | ✓ Completo | `simulador/escalonamento.py::PoliticaPrioridade` | `tests/test_sistema.py::test_prioridade_preemptiva` |
 | Mecanismo de escalonamento (separado de políticas) | ✓ Completo | `simulador/escalonamento.py::Escalonador` | Validado em testes |
-| Despacho e preempção | ✓ Completo | `simulador/sistema.py::_despachar()`, `_preemptar()` | `tests/test_sistema.py` (14 testes) |
+| Despacho e preempção | ✓ Completo | `simulador/sistema.py::_despachar()`, `_preemptar()` | `tests/test_sistema.py` (12 testes) |
 | Troca de contexto configurável | ✓ Completo | `simulador/sistema.py::_evento_troca_fim()` | `tests/test_sistema.py::test_troca_contexto` |
 | Passsos de CPU (CONSUMIR_CPU) | ✓ Completo | `simulador/sistema.py::_consumir()`, `_tratador_cpu()` | Múltiplos testes |
-| Carregador e validador de carga JSON | ✓ Completo | `simulador/carga.py` | `tests/test_carga.py` (39 testes) |
+| Carregador e validador de carga JSON | ✓ Completo | `simulador/carga.py` | `tests/test_carga.py` (29 testes) |
 | Configuração validada (CLI) | ✓ Completo | `simulador/configuracao.py`, `simulador/cli.py` | `tests/test_configuracao.py`, `tests/test_cli.py` |
-| Cálculo de métricas (retorno, espera, resposta) | ✓ Completo | `simulador/metricas.py` | `tests/test_metricas.py` (9 testes) |
+| Cálculo de métricas (retorno, espera, resposta) | ✓ Completo | `simulador/metricas.py` | `tests/test_metricas.py` (4 testes) |
 | Log estruturado e relatório de métricas | ✓ Completo | `simulador/nucleo.py::Log`, `simulador/metricas.py` | Validado em testes |
 | Entrada/Saída (E/S): Dispositivos disco e terminal, fila FCFS | ✓ Completo | `simulador/es.py` | `tests/test_es.py` (12 testes) |
 | Tratadores IO, IO_ASYNC, AWAIT | ✓ Completo | `simulador/sistema.py::_tratador_io*()` | Validados em test_es.py |
 | Métricas de utilização por dispositivo | ✓ Completo | `simulador/metricas.py` | `tests/test_es.py::test_metricas_*` |
-| Interface CLI (argparse) | ✓ Completo | `simulador/cli.py` | `tests/test_cli.py` (29 testes) |
+| Interface CLI (argparse) | ✓ Completo | `simulador/cli.py` | `tests/test_cli.py` (16 testes) |
 | Sistema de arquivos hierárquico | ✓ Completo | `simulador/arquivos.py` e `sistema.py` | `tests/test_arquivos.py` |
-| Testes unitários | ✓ Completo | `tests/*.py` | 180 testes, todos passando |
+| Testes unitários | ✓ Completo | `tests/*.py` | 198 testes, todos passando |
 
-**Total**: 180 testes, 0 falhas, ~0.1s.
+**Total**: 198 testes, 0 falhas, ~0.6s.
 
 ## Progresso Estimado: 60%
 

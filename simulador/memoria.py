@@ -1,4 +1,5 @@
-"""Gerenciamento de memoria paginada com substituicao FIFO global."""
+"""Gerenciamento de memoria paginada com politica de substituicao plugavel."""
+from abc import ABC, abstractmethod
 from collections import deque
 
 
@@ -14,67 +15,67 @@ class TabelaPaginas:
     def definir(self, pagina, quadro):
         self._paginas[pagina] = quadro
 
-    def __getitem__(self, pagina):
-        return self.quadro(pagina)
 
-    def __contains__(self, pagina):
-        return self.quadro(pagina) != -1
+class PoliticaSubstituicao(ABC):
+    """Decide qual quadro ocupado sera substituido."""
 
-    def como_dict(self):
-        return dict(self._paginas)
+    nome = "base"
+
+    @abstractmethod
+    def registrar_carga(self, quadro):
+        """Informa que uma pagina foi carregada no quadro."""
+
+    @abstractmethod
+    def remover(self, quadro):
+        """Informa que o quadro deixou de conter uma pagina."""
+
+    @abstractmethod
+    def escolher_vitima(self, fixados):
+        """Devolve o quadro a substituir, fora de `fixados`, ou None."""
 
 
-class PoliticaFIFO:
-    """Fila FIFO de paginas residentes em molduras compartilhadas."""
+class PoliticaFIFO(PoliticaSubstituicao):
+    """Escolhe o quadro carregado ha mais tempo."""
 
-    def __init__(self, molduras):
-        if not isinstance(molduras, int) or molduras < 1:
-            raise ValueError("molduras deve ser inteiro >= 1")
-        self.molduras = molduras
+    nome = "FIFO"
+
+    def __init__(self):
         self._fila = deque()
-        self._por_quadro = {}
 
-    def quadro_livre(self):
-        for quadro in range(self.molduras):
-            if quadro not in self._por_quadro:
+    def registrar_carga(self, quadro):
+        self._fila.append(quadro)
+
+    def remover(self, quadro):
+        self._fila.remove(quadro)
+
+    def escolher_vitima(self, fixados):
+        for quadro in self._fila:
+            if quadro not in fixados:
                 return quadro
         return None
 
-    def residente(self, identidade):
-        for quadro, atual in self._por_quadro.items():
-            if atual == identidade:
-                return quadro
-        return -1
-
-    def instalar(self, identidade):
-        existente = self.residente(identidade)
-        if existente != -1:
-            return existente, None
-        quadro = self.quadro_livre()
-        vitima = None
-        if quadro is None:
-            vitima = self._fila.popleft()
-            quadro = vitima[2]
-            del self._por_quadro[quadro]
-        self._por_quadro[quadro] = identidade
-        self._fila.append((identidade[0], identidade[1], quadro))
-        return quadro, vitima
-
-    def estado(self):
-        return dict(self._por_quadro)
-
 
 class GerenciadorMemoria:
-    """Coordena referencias, faltas, cargas e enderecos fisicos."""
+    """Coordena referencias, faltas, cargas e enderecos fisicos.
 
-    def __init__(self, sistema, tamanho_pagina, molduras, tempo_falta):
+    Uma pagina recem-carregada fica fixada ate que as threads que esperavam por
+    ela refacam a referencia. Sem isso, a pagina poderia ser substituida antes
+    do primeiro uso e as threads trocariam faltas indefinidamente.
+    """
+
+    def __init__(self, sistema, tamanho_pagina, molduras, tempo_falta,
+                 politica=None):
+        if not isinstance(molduras, int) or molduras < 1:
+            raise ValueError("molduras deve ser inteiro >= 1")
         self.sistema = sistema
         self.tamanho_pagina = tamanho_pagina
+        self.molduras = molduras
         self.tempo_falta = tempo_falta
-        self.fifo = PoliticaFIFO(molduras)
-        self.pendentes = {}
-        self._referencias_contabilizadas = set()
-        self._faltas_contabilizadas = set()
+        self.politica = politica if politica is not None else PoliticaFIFO()
+        self.quadros = {}  # quadro -> (pid, pagina)
+        self.pendentes = {}  # (pid, pagina) -> threads aguardando a carga
+        self.fixadas = {}  # (pid, pagina) -> threads que ainda nao a usaram
+        self._cargas_adiadas = deque()
         self.referencias_totais = 0
         self.faltas_pagina = 0
 
@@ -82,70 +83,131 @@ class GerenciadorMemoria:
         pcb.espaco_enderecamento = TabelaPaginas()
 
     def referenciar(self, tcb, endereco):
+        """Traduz o endereco. Devolve o endereco fisico ou None se houve falta."""
         pagina, deslocamento = divmod(endereco, self.tamanho_pagina)
         identidade = (tcb.pcb.pid, pagina)
-        chave_referencia = (id(tcb), tcb.contador_programa)
-        primeira_referencia = chave_referencia not in self._referencias_contabilizadas
-        if primeira_referencia:
-            self._referencias_contabilizadas.add(chave_referencia)
+
+        # A referencia refeita apos uma falta ja foi contabilizada.
+        refeita = tcb in self.fixadas.get(identidade, ())
+        if not refeita:
             self.referencias_totais += 1
 
         quadro = tcb.pcb.espaco_enderecamento.quadro(pagina)
         if quadro != -1:
             fisico = quadro * self.tamanho_pagina + deslocamento
-            self.sistema.simulacao.log.registrar(
-                self.sistema.simulacao.relogio.agora, "ACERTO_PAGINA",
+            self._registrar(
+                "ACERTO_PAGINA",
                 f"thread={tcb.nome} pagina={pagina} endereco={endereco} quadro={quadro}",
                 f"referencia atendida (endereco_fisico={fisico})"
             )
-            return True
+            if refeita:
+                self._desafixar(identidade, tcb)
+            return fisico
 
-        if chave_referencia not in self._faltas_contabilizadas:
-            self._faltas_contabilizadas.add(chave_referencia)
-            self.faltas_pagina += 1
-
+        self.faltas_pagina += 1
         espera = self.pendentes.setdefault(identidade, [])
         primeira_pendente = not espera
-        if tcb not in espera:
-            espera.append(tcb)
+        espera.append(tcb)
         if primeira_pendente:
             self.sistema.simulacao.agendar_em(
                 self.tempo_falta, "FIM_FALTA_PAGINA",
-                lambda i=identidade: self._concluir_falta(i),
+                lambda: self._concluir_falta(identidade),
                 f"conclusao da carga da pagina {pagina} do processo {tcb.pcb.pid}"
             )
-        self.sistema.simulacao.log.registrar(
-            self.sistema.simulacao.relogio.agora, "FALTA_PAGINA",
+        self._registrar(
+            "FALTA_PAGINA",
             f"thread={tcb.nome} pagina={pagina} endereco={endereco}",
             "pagina ausente; thread bloqueada"
         )
         self.sistema.bloquear(tcb, f"falta de pagina {pagina}")
-        return False
+        return None
+
+    def liberar_processo(self, pid):
+        """Devolve os quadros de um processo finalizado."""
+        for quadro, (dono, pagina) in sorted(self.quadros.items()):
+            if dono != pid:
+                continue
+            self._esvaziar(quadro)
+            self._registrar(
+                "QUADRO_LIBERADO",
+                f"processo={pid} pagina={pagina} quadro={quadro}",
+                "quadro devolvido na finalizacao do processo"
+            )
+            self._retomar_carga_adiada()
 
     def _concluir_falta(self, identidade):
         pid, pagina = identidade
-        processo = self.sistema.processos[pid]
-        quadro, vitima = self.fifo.instalar(identidade)
-        if vitima is not None:
-            antigo_pid, antiga_pagina, antigo_quadro = vitima
-            antigo = self.sistema.processos[antigo_pid].pcb.espaco_enderecamento
-            antigo.definir(antiga_pagina, -1)
-            self.sistema.simulacao.log.registrar(
-                self.sistema.simulacao.relogio.agora, "PAGINA_SUBSTITUIDA",
-                f"quadro={antigo_quadro} antiga=P{antigo_pid}:{antiga_pagina} nova=P{pid}:{pagina}",
-                "substituicao FIFO global"
+        quadro = self._obter_quadro(identidade)
+        if quadro is None:
+            self._cargas_adiadas.append(identidade)
+            self._registrar(
+                "CARGA_ADIADA", f"processo={pid} pagina={pagina}",
+                "todos os quadros aguardam o primeiro uso"
             )
-        processo.pcb.espaco_enderecamento.definir(pagina, quadro)
-        self.sistema.simulacao.log.registrar(
-            self.sistema.simulacao.relogio.agora, "PAGINA_CARREGADA",
+            return
+
+        self.quadros[quadro] = identidade
+        self.politica.registrar_carga(quadro)
+        self._tabela(pid).definir(pagina, quadro)
+        self._registrar(
+            "PAGINA_CARREGADA",
             f"processo={pid} pagina={pagina} quadro={quadro}",
             "pagina instalada"
         )
-        self.sistema.simulacao.log.registrar(
-            self.sistema.simulacao.relogio.agora, "INTERRUPCAO",
+        self._registrar(
+            "INTERRUPCAO",
             f"processo={pid} pagina={pagina}",
             "fim do tratamento de falta de pagina"
         )
-        esperando = self.pendentes.pop(identidade, [])
+        esperando = self.pendentes.pop(identidade)
+        self.fixadas[identidade] = set(esperando)
         for tcb in esperando:
             self.sistema.desbloquear(tcb, f"pagina {pagina} carregada")
+
+    def _obter_quadro(self, identidade):
+        """Devolve um quadro vazio, substituindo uma pagina se preciso."""
+        for quadro in range(self.molduras):
+            if quadro not in self.quadros:
+                return quadro
+        fixados = {q for q, i in self.quadros.items() if i in self.fixadas}
+        vitima = self.politica.escolher_vitima(fixados)
+        if vitima is None:
+            return None
+        antigo_pid, antiga_pagina = self.quadros[vitima]
+        self._esvaziar(vitima)
+        self._registrar(
+            "PAGINA_SUBSTITUIDA",
+            f"quadro={vitima} antiga=P{antigo_pid}:{antiga_pagina} "
+            f"nova=P{identidade[0]}:{identidade[1]}",
+            f"substituicao {self.politica.nome} global"
+        )
+        return vitima
+
+    def _esvaziar(self, quadro):
+        pid, pagina = self.quadros.pop(quadro)
+        self.politica.remover(quadro)
+        self._tabela(pid).definir(pagina, -1)
+
+    def _desafixar(self, identidade, tcb):
+        self.fixadas[identidade].discard(tcb)
+        if not self.fixadas[identidade]:
+            del self.fixadas[identidade]
+            self._retomar_carga_adiada()
+
+    def _retomar_carga_adiada(self):
+        if self._cargas_adiadas:
+            identidade = self._cargas_adiadas.popleft()
+            self.sistema.simulacao.agendar_em(
+                0, "FIM_FALTA_PAGINA",
+                lambda: self._concluir_falta(identidade),
+                f"retomada da carga da pagina {identidade[1]} "
+                f"do processo {identidade[0]}"
+            )
+
+    def _tabela(self, pid):
+        return self.sistema.processos[pid].pcb.espaco_enderecamento
+
+    def _registrar(self, tipo, objetos, descricao):
+        self.sistema.simulacao.log.registrar(
+            self.sistema.simulacao.relogio.agora, tipo, objetos, descricao
+        )

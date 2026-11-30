@@ -10,7 +10,7 @@ O simulador funciona como um núcleo (CPU) virtual que simula eventos discretos 
 
 Implementa o mecanismo de simulação com relógio lógico e fila de eventos:
 
-- **`Evento`**: Representa um evento no tempo com tipo, ação a executar, descrição e metadados (prioridade, ordem).
+- **`Evento`**: Representa um evento no tempo com tipo, ação a executar, descrição e ordem de criação para desempate.
 - **`FilaEventos`**: Fila de prioridade (heap) de eventos; suporta cancelamento de eventos agendados.
 - **`Relogio`**: Relógio lógico que avança sob demanda; não permite retrocesso.
 - **`Log`**: Acumula linhas de log em formato padronizado [t=clock] TIPO objetos | descrição.
@@ -46,21 +46,31 @@ Separa mecanismo (classe `Escalonador`) de políticas (subclasses de `PoliticaEs
 - **`PoliticaPrioridade`**: Heap por prioridade (menor número = maior prioridade); desempate por ordem de chegada (ordem) e id.
 - **`Escalonador`**: Mecanismo que encapsula uma política; oferece `tornar_pronto()`, `escolher_proximo()`, `quantum()`, `deve_preemptar()`.
 
-### `sistema.py` - Núcleo da CPU
+### `sistema.py` - Composição
 
-Integra escalonador, processos e simulação. É a máquina de estados da CPU:
+- **`Sistema`**: Cria e liga os componentes (CPU, memória, dispositivos, arquivos, chamadas), cria os processos da carga, trata o evento de chegada e roda a simulação. Ao fim de um processo, fecha seus arquivos e libera seus quadros.
+  - API pública: `registrar_tratador()`, `bloquear()`, `desbloquear()` (delegam à CPU) e `executar()`.
+- **`ThreadNaoFinalizada`**: Erro quando alguma thread não termina.
 
-- **`ResultadoPasso`**: Contém tipo (CONCLUIDO, CONSUMIR_CPU, BLOQUEOU), unidades consumidas e flag de avanço do PC.
-- **`Sistema`**: Integra tudo.
-  - Mantém referência à thread em execução (`em_execucao`), estado de troca (`trocando`), quantum restante (`quantum_restante`).
-  - Agenda eventos de chegada de processos e eventos de fim de fatia.
-  - Oferece API pública: `registrar_tratador()`, `bloquear()`, `desbloquear()`.
-  - Fluxo de despacho: escolhe thread pronta → verifica troca de contexto → despacha.
-  - Fluxo de execução: executa passo → consome CPU → agenda fim de fatia → preempta se quantum expirar ou chegue thread de maior prioridade.
+### `cpu.py` - CPU
+
+- **`ResultadoPasso`**: Contém tipo (CONCLUIDO, CONSUMIR_CPU, BLOQUEOU), unidades consumidas e indicação de avanço do PC.
+- **`CPU`**: Máquina de estados do despacho.
+  - Mantém a thread em execução (`em_execucao`), o estado de troca (`trocando`), os registradores e o quantum restante.
+  - Interface: `registrar_tratador()`, `bloquear()`, `desbloquear()` e `reavaliar()` (despacha ou preempta quando uma thread fica pronta).
+  - Fluxo de despacho: escolhe thread pronta → troca de contexto → execução.
+  - Fluxo de execução: executa passo → consome CPU → agenda fim de fatia → preempta se o quantum expirar ou chegar thread de maior prioridade.
+
+### `chamadas.py` - Tratadores de Passos
+
+- **`GrupoChamadas`** (abstrata): Conjunto de tratadores de um subsistema, informado por `tratadores()`.
+- **`ChamadasProcessamento`**: CPU e MEM.
+- **`ChamadasES`**: IO, IO_ASYNC e AWAIT; mantém as operações assíncronas pendentes.
+- **`ChamadasArquivos`**: ARQ_*; converte erros do sistema de arquivos em `ARQ_ERRO`.
 
 ### `configuracao.py` - Configuração Validada
 
-- **`Configuracao`** (dataclass): Todos os parâmetros da CLI em um objeto imutável.
+- **`Configuracao`** (dataclass): Todos os parâmetros da CLI em um objeto.
 - **`validar()`**: Valida tipos e ranges (ex: quantum obrigatório para RR; inteiros não negativos).
 - **`como_dict()`**: Exporta para log CONFIG.
 
@@ -68,7 +78,7 @@ Integra escalonador, processos e simulação. É a máquina de estados da CPU:
 
 - **`Carga`**: Contém lista de processos normalizados.
 - **`carregar_carga()`**: Lê JSON, valida e retorna `Carga`.
-- **`_validar_carga()`**: Valida estrutura (chaves obrigatórias, tipos, valores válidos, IDs únicos, rótulos referenciados).
+- **`_validar_carga()`**: Valida estrutura (chaves obrigatórias, tipos, valores válidos, IDs únicos, rótulos referenciados). Os campos de cada tipo de passo são declarados na tabela `_CAMPOS`.
 
 ### `metricas.py` - Cálculo de Métricas
 
@@ -80,16 +90,15 @@ Integra escalonador, processos e simulação. É a máquina de estados da CPU:
 
 ### `memoria.py` - Gerenciamento de Memória Paginada
 
-Implementa gerenciador de memória com paginação FIFO global:
+Implementa gerenciador de memória paginada com política de substituição plugável:
 
 - **`TabelaPaginas`**: Tabela de páginas por processo (mapeamento página lógica -> quadro físico). Cada PCB tem sua própria instância em `espaco_enderecamento`.
-- **`PoliticaFIFO`**: Política de substituição FIFO global.
-  - Mantém fila de páginas carregadas (em ordem de carga).
-  - Aloca moldura livre quando há; se todas ocupadas, substitui a mais antiga (FIFO).
-  - Impede duplicatas: se página já está residente, retorna quadro existente.
+- **`PoliticaSubstituicao`** (abstrata): escolhe a vítima entre os quadros não fixados.
+- **`PoliticaFIFO`**: escolhe o quadro carregado há mais tempo.
 - **`GerenciadorMemoria`**: Coordena referências, faltas e cargas.
-  - `referenciar(tcb, endereco)`: Traduz VA -> PA via tabela de páginas. Se acerto, retorna True. Se falta, bloqueia thread e agenda evento FIM_FALTA_PAGINA.
-  - `_concluir_falta(identidade)`: Handler do evento. Instala página via FIFO, emite logs (PAGINA_CARREGADA, PAGINA_SUBSTITUIDA), desbloqueia thread.
+  - `referenciar(tcb, endereco)`: Traduz VA -> PA via tabela de páginas. Se acerto, retorna o endereço físico. Se falta, bloqueia a thread, agenda FIM_FALTA_PAGINA e retorna None.
+  - `_concluir_falta(identidade)`: Handler do evento. Usa um quadro livre ou a vítima da política, instala a página, fixa-a até o primeiro uso e desbloqueia as threads. Se todos os quadros estão fixados, adia a carga.
+  - `liberar_processo(pid)`: Devolve os quadros de um processo finalizado.
   - Conta referências lógicas uma vez, sem contar o retry. Cada thread que referencia uma página ausente conta uma falta, mesmo quando compartilha uma única carga pendente.
 - **Integração em `Sistema`**:
   - Tratador MEM registrado no __init__.
@@ -98,13 +107,15 @@ Implementa gerenciador de memória com paginação FIFO global:
 
 ### `es.py` - Entrada/Saída (E/S)
 
-Implementa dispositivos de E/S (disco e terminal) com fila FCFS e semântica de interrupção:
+Implementa dispositivos de E/S (disco e terminal) com política de atendimento plugável e semântica de interrupção:
 
-- **`Dispositivo`** (classe base): Gerencia fila FCFS de requisições e serviço sequencial.
+- **`PoliticaAtendimento`** (abstrata) e **`AtendimentoFCFS`**: fila de requisições e ordem de atendimento.
+
+- **`Dispositivo`** (classe base): Gerencia o serviço sequencial; a ordem vem da política.
   - Atributos: `nome` (disco/terminal), `tempo_base` (duração para tamanho 1), `fila` (requisições pendentes), `em_servico` (requisição atual), `tempo_ocupado` (acúmulo para métricas).
   - `submeter(requisicao)`: Enfileira e processa se ocioso.
-  - `_processar_fila()`: Inicia serviço da primeira requisição se nenhuma em progresso.
-  - `_evento_fim_servico()`: Handler de conclusão. Marca tempo ocupado, registra IO_FIM e INTERRUPCAO, inicia a próxima requisição da fila e depois desbloqueia thread (IO) ou marca a flag (IO_ASYNC).
+  - `_processar_fila()`: Inicia o serviço da próxima requisição se nenhuma em progresso.
+  - `_evento_fim_servico()`: Handler de conclusão. Marca tempo ocupado, registra IO_FIM e INTERRUPCAO, inicia a próxima requisição da fila e depois desbloqueia thread (IO) ou desconta a operação pendente (IO_ASYNC).
 
 - **`DispositivoBloco`**: Subclasse para disco (nome lógico: `disco`).
 - **`DispositivoCaractere`**: Subclasse para terminal (nome lógico: `terminal`).
@@ -112,36 +123,32 @@ Implementa dispositivos de E/S (disco e terminal) com fila FCFS e semântica de 
 - **Integração em `Sistema`** (no `__init__`):
   - Cria instâncias de `DispositivoBloco` e `DispositivoCaractere`.
   - Oferece dicionário `dispositivos` (chave: nome, valor: instância).
-  - Mantém `flags_async` (chave: (tcb, rotulo), valor: {completo: bool}) para rastrear conclusão de IO_ASYNC.
-  - Mantém `aguardando_async` (chave: (tcb, rotulo), valor: tcb_esperando) para acordar threads bloqueadas em AWAIT.
-  - Registra tratadores: `_tratador_io`, `_tratador_io_async`, `_tratador_await`.
 
-- **Tratador IO** (`_tratador_io`):
+- Os tratadores ficam em `chamadas.py` (`ChamadasES`), que mantém `_pendentes` ((tcb, rotulo) -> operações não concluídas) e `_aguardando` (rótulos com thread bloqueada em AWAIT).
+
+- **Tratador IO** (`_io`):
   - Extrai dispositivo e tamanho (padrão 1).
-  - Valida dispositivo.
-  - Submete requisição ao dispositivo (tipo "IO").
+  - Submete a requisição ao dispositivo, com `ao_concluir` desbloqueando a thread.
   - Bloqueia thread via `sistema.bloquear()`.
   - Retorna BLOQUEOU com `avancar_pc=True` (PC avança uma única vez).
 
-- **Tratador IO_ASYNC** (`_tratador_io_async`):
+- **Tratador IO_ASYNC** (`_io_async`):
   - Extrai dispositivo e rotulo (obrigatório); usa tamanho 1.
-  - Cria entrada em `flags_async` com `completo=False`.
-  - Submete requisição (tipo "IO_ASYNC").
+  - Incrementa o contador em `_pendentes`.
+  - Submete a requisição, com `ao_concluir` descontando a operação pendente.
   - Retorna CONCLUIDO (não bloqueia).
 
-- **Tratador AWAIT** (`_tratador_await`):
+- **Tratador AWAIT** (`_await`):
   - Extrai rotulo (obrigatório).
-  - Se flag não existe, erro.
-  - Se flag já completa, retorna CONCLUIDO (instantâneo).
-  - Senão, bloqueia thread via `sistema.bloquear()`, registra em `aguardando_async` e retorna BLOQUEOU com `avancar_pc=False`.
+  - Se o rótulo não existe, erro (a carga já o rejeita).
+  - Se não há operação pendente, retorna CONCLUIDO (instantâneo).
+  - Senão, bloqueia thread via `sistema.bloquear()`, registra em `_aguardando` e retorna BLOQUEOU com `avancar_pc=False`.
 
 - **Fluxo de Conclusão** (em `_evento_fim_servico`):
   - Acumula `duracao` em `tempo_ocupado` do dispositivo.
   - Registra `INTERRUPCAO` para notificar a conclusão.
-  - Se IO_ASYNC: marca `completo=True` na flag. Se há thread aguardando, desbloqueia.
-  - Inicia o próximo pedido da fila antes de liberar a thread concluída, preservando FCFS mesmo quando o desbloqueio executa passos imediatamente.
-  - Se IO bloqueante: desbloqueia thread via `sistema.desbloquear()`.
-  - Processa próxima requisição da fila.
+  - Inicia o próximo pedido da fila antes de liberar a thread concluída, preservando a ordem mesmo quando o desbloqueio executa passos imediatamente.
+  - Chama `ao_concluir` da requisição: IO bloqueante desbloqueia a thread; IO_ASYNC decrementa o contador e, ao chegar a zero, desbloqueia a thread que aguarda. O dispositivo não conhece os tipos de operação.
 
 - **Log**: IO_INICIO ao iniciar (inclui dispositivo, thread, duração, rotulo se houver), IO_FIM e INTERRUPCAO ao concluir. Eventos BLOQUEIO/DESBLOQUEIO via `sistema.bloquear/desbloquear`.
 
@@ -163,8 +170,8 @@ Implementa dispositivos de E/S (disco e terminal) com fila FCFS e semântica de 
 
 2. **Despacho** (`_despachar`):
    - Escolhe próxima thread pronta.
-   - Verifica troca de contexto (se thread diferente da anterior e custo > 0).
-   - Se troca necessária, agenda TROCA_FIM; senão, inicia execução.
+   - Conta a troca de contexto se a thread é diferente da anterior.
+   - Se a troca tem custo, agenda TROCA_FIM; senão, inicia execução.
 
 3. **TROCA_FIM** (`_evento_troca_fim`):
    - Marca fim da troca.
@@ -176,37 +183,39 @@ Implementa dispositivos de E/S (disco e terminal) com fila FCFS e semântica de 
    - Registra chegada à CPU (se primeira vez).
    - Executa próximo passo.
 
-5. **Processamento de Passo** (`_executar_passo`):
+5. **Processamento de Passo** (`_executar_passos`, `_avancar_passo`):
    - Obtém tratador do tipo de passo.
-   - Se passo concluído (CONCLUIDO), avança PC e chama _executar_passo recursivamente.
+   - Se passo concluído (CONCLUIDO), avança PC e segue no laço para o próximo passo.
+   - Despachos pedidos durante os passos ficam pendentes e são atendidos em laço, sem recursão.
    - Se consome CPU (CONSUMIR_CPU), calcula fatia (min(duracao, quantum)) e agenda FIM_FATIA.
    - Se bloqueio (BLOQUEOU), tratador já chamou `bloquear()`.
 
-6. **FIM_FATIA** (`_evento_fim_fatia`):
+6. **FIM_FATIA** (`_fim_da_fatia`):
    - Atualiza tempo de CPU e restante do passo.
    - Se passo terminou, avança PC.
    - Se quantum expirou e há prontos, preempta.
-   - Senão, continua execução (recursivo em _executar_passo).
+   - Senão, continua execução em `_executar_passos`.
 
 7. **Preempção** (`_preemptar`):
-   - Contabiliza tempo executado na fatia se preempção por prioridade.
+   - Contabiliza tempo executado na fatia se preempção por prioridade; se não resta passo, finaliza a thread.
+   - Salva o contexto no TCB e no PCB.
    - Cancela FIM_FATIA agendado.
    - TCB volta a PRONTO e re-entra na fila.
    - Dispara novo despacho.
 
 8. **Bloqueio** (`bloquear`):
-   - TCB muda a BLOQUEADO.
+   - TCB muda a BLOQUEADO, a chamada é empilhada na pilha lógica e o contexto é salvo.
    - Se era a thread em execução, cancela FIM_FATIA e libera CPU.
    - Dispara despacho.
 
 9. **Desbloqueio** (`desbloquear`):
-   - TCB torna-se PRONTO e re-entra na fila.
+   - A chamada sai da pilha; TCB torna-se PRONTO e re-entra na fila.
    - Se CPU livre, despacha.
    - Se há execução, verifica preempção.
 
 10. **Finalização** (`_finalizar`):
     - TCB muda a FINALIZADO.
-    - Se todas as threads do processo finalizaram, PCB também finaliza.
+    - Se todas as threads do processo finalizaram, fecha os arquivos, libera os quadros e finaliza o PCB.
     - Libera CPU e dispara novo despacho.
 
 ## Transições de Estado Válidas
@@ -241,8 +250,8 @@ Tratadores já registrados:
 - **CPU** (padrão): consome `duracao` unidades da CPU.
 - **MEM**: consulta o gerenciador; acerto consome uma unidade de CPU e falta bloqueia até o evento de conclusão.
 - **IO**: submete ao dispositivo FCFS e bloqueia a thread até a interrupção.
-- **IO_ASYNC**: submete ao dispositivo e continua, guardando a flag de conclusão por rótulo.
-- **AWAIT**: passa se a flag está completa ou bloqueia sem polling até a interrupção.
+- **IO_ASYNC**: submete ao dispositivo e continua, contando as operações pendentes por rótulo.
+- **AWAIT**: passa se não há operação pendente ou bloqueia sem polling até a interrupção.
 - **ARQ_***: executa operações de arquivo; READ/WRITE submetem E/S ao disco e bloqueiam a thread.
 
 ### `arquivos.py` - Sistema de Arquivos
@@ -251,7 +260,7 @@ Tratadores já registrados:
 - **`NoArquivo`**: FCB simplificado com nome, tipo, permissões, tamanho, instantes lógicos, pai/filhos e primeiro/último bloco.
 - **`Bloco`**: representa um bloco de 4 bytes com ponteiro explícito para o próximo bloco da cadeia.
 - **`DescritorArquivo`**: mantém o objeto aberto, modo, cursor e estado do descritor.
-- O PCB mapeia rótulos locais ao processo para descritores. READ/WRITE atualizam tamanho/cursor, registram `ARQ_*`, submetem os bytes efetivos ao disco e bloqueiam; as outras operações são instantâneas.
+- O PCB mapeia rótulos locais ao processo para descritores. READ/WRITE atualizam tamanho/cursor, registram `ARQ_*`, submetem os bytes efetivos ao disco e bloqueiam; as outras operações são instantâneas. Uma operação inválida gera ARQ_ERRO, põe -1 em R0 e a thread prossegue.
 - O modelo não armazena conteúdo real nem limita a capacidade total do disco; libera e reutiliza blocos quando arquivos são truncados ou removidos.
 
 ## Diagrama de Classes (Mermaid)
@@ -265,18 +274,15 @@ classDiagram
         string tipo
         callable acao
         string descricao
-        int prioridade
         int ordem
         bool cancelado
         __lt__(outro) bool
-        id property
     }
 
     class FilaEventos {
         list _heap
-        int _tamanho
         int _proxima_ordem
-        agendar(tempo, tipo, acao, descricao, prioridade) Evento
+        agendar(tempo, tipo, acao, descricao) Evento
         proximo() Evento | None
         vazia() bool
         cancelar(evento) void
@@ -290,7 +296,6 @@ classDiagram
     class Log {
         list _linhas_config
         list _linhas_eventos
-        bool _config_registrada
         registrar_config(config_dict) void
         registrar(clock, tipo, objetos, descricao) void
         linhas() list
@@ -303,7 +308,7 @@ classDiagram
         int _eventos_processados
         agendar_em(delta, tipo, acao, descricao) Evento
         agendar_em_instante(tempo, tipo, acao, descricao) Evento
-        executar(limite) void
+        executar() void
     }
 
     class Estado {
@@ -352,33 +357,51 @@ classDiagram
         dict _paginas
         quadro(pagina) int
         definir(pagina, quadro) void
-        como_dict() dict
+    }
+
+    class PoliticaSubstituicao {
+        <<abstract>>
+        string nome
+        registrar_carga(quadro) void*
+        remover(quadro) void*
+        escolher_vitima(fixados) int | None*
     }
 
     class PoliticaFIFO {
-        int molduras
-        quadro_livre() int | None
-        residente(identidade) int
-        instalar(identidade) tuple
-        estado() dict
+        deque _fila
     }
 
     class GerenciadorMemoria {
         Sistema sistema
         int tamanho_pagina
+        int molduras
         int tempo_falta
-        PoliticaFIFO fifo
+        PoliticaSubstituicao politica
+        dict quadros
         dict pendentes
+        dict fixadas
         int referencias_totais
         int faltas_pagina
         registrar_pcb(pcb) void
-        referenciar(tcb, endereco) bool
+        referenciar(tcb, endereco) int | None
+        liberar_processo(pid) void
+    }
+
+    class PoliticaAtendimento {
+        <<abstract>>
+        adicionar(requisicao) void*
+        retirar_proxima() dict*
+        vazia() bool*
+    }
+
+    class AtendimentoFCFS {
+        deque _fila
     }
 
     class Dispositivo {
         string nome
         int tempo_base
-        list fila
+        PoliticaAtendimento fila
         object em_servico
         int tempo_ocupado
         submeter(requisicao) void
@@ -441,12 +464,10 @@ classDiagram
     class PoliticaEscalonamento {
         <<abstract>>
         string nome
-        bool preemptiva_por_prioridade
         adicionar(tcb, ordem) void*
         retirar_proximo() TCB | None*
         espiar_proximo() TCB | None*
         vazia() bool*
-        __len__() int*
         quantum() int | None
         deve_preemptar(em_execucao, candidato) bool
     }
@@ -457,7 +478,6 @@ classDiagram
         retirar_proximo() TCB | None
         espiar_proximo() TCB | None
         vazia() bool
-        __len__() int
     }
 
     class PoliticaRoundRobin {
@@ -467,18 +487,15 @@ classDiagram
         retirar_proximo() TCB | None
         espiar_proximo() TCB | None
         vazia() bool
-        __len__() int
         quantum() int
     }
 
     class PoliticaPrioridade {
         list _heap
-        int _tamanho
         adicionar(tcb, ordem) void
         retirar_proximo() TCB | None
         espiar_proximo() TCB | None
         vazia() bool
-        __len__() int
         deve_preemptar(em_execucao, candidato) bool
     }
 
@@ -491,7 +508,6 @@ classDiagram
         ha_prontos() bool
         quantum() int | None
         deve_preemptar(em_execucao, candidato) bool
-        nome_politica() string
     }
 
     class ResultadoPasso {
@@ -503,40 +519,58 @@ classDiagram
         bool avancar_pc
     }
 
+    class CPU {
+        Simulacao simulacao
+        Escalonador escalonador
+        int custo_troca
+        TCB em_execucao
+        bool trocando
+        TCB ultima_thread
+        dict registradores
+        int trocas_contexto
+        int tempo_troca_total
+        registrar_tratador(tipo, funcao) void
+        reavaliar() void
+        bloquear(tcb, causa) void
+        desbloquear(tcb, causa) void
+        _despachar() void
+        _executar_passos(tcb) void
+        _preemptar(causa) void
+        _finalizar(tcb) void
+    }
+
+    class GrupoChamadas {
+        <<abstract>>
+        Sistema sistema
+        tratadores() dict*
+    }
+
+    class ChamadasProcessamento
+    class ChamadasES {
+        dict _pendentes
+        set _aguardando
+    }
+    class ChamadasArquivos {
+        fechar_abertos(processo) void
+    }
+
     class Sistema {
         Configuracao configuracao
         Carga carga
         Simulacao simulacao
         Escalonador escalonador
-        TCB em_execucao
-        bool trocando
-        TCB ultima_thread
-        int inicio_fatia
-        int quantum_restante
-        Evento evento_fim_fatia
-        int trocas_contexto
-        int tempo_troca_total
-        dict processos
-        dict _tratadores
+        CPU cpu
+        GerenciadorMemoria memoria
         dict dispositivos
         SistemaArquivos arquivos
-        dict flags_async
-        dict aguardando_async
-        _criar_processos() void
-        _evento_chegada(processo) void
+        dict processos
         registrar_tratador(tipo, funcao) void
-        _tratador_cpu(tcb, passo) ResultadoPasso
-        _despachar() void
-        _evento_troca_fim(tcb) void
-        _iniciar_execucao(tcb) void
-        _executar_passo(tcb) void
-        _consumir(tcb, unidades) void
-        _evento_fim_fatia(fatia) void
-        _preemptar(causa) void
         bloquear(tcb, causa) void
         desbloquear(tcb, causa) void
-        _finalizar(tcb) void
         executar() Metricas
+        _criar_processo(config) void
+        _evento_chegada(processo) void
+        _liberar_recursos(processo) void
     }
 
     class Configuracao {
@@ -564,7 +598,6 @@ classDiagram
         float utilizacao_cpu
         int trocas_contexto
         int tempo_troca_total
-        int sobrecarga_troca
         float utilizacao_sobrecarga
         float throughput
         int faltas_pagina
@@ -595,11 +628,14 @@ classDiagram
     Sistema *-- Configuracao
     Sistema *-- Carga
     Sistema *-- GerenciadorMemoria
-    GerenciadorMemoria *-- PoliticaFIFO
+    GerenciadorMemoria *-- PoliticaSubstituicao
+    PoliticaSubstituicao <|-- PoliticaFIFO
     GerenciadorMemoria ..> TabelaPaginas
     GerenciadorMemoria ..> TCB
     Sistema *-- DispositivoBloco
     Sistema *-- DispositivoCaractere
+    Dispositivo *-- PoliticaAtendimento
+    PoliticaAtendimento <|-- AtendimentoFCFS
     Dispositivo <|-- DispositivoBloco
     Dispositivo <|-- DispositivoCaractere
     Sistema *-- SistemaArquivos
@@ -609,11 +645,18 @@ classDiagram
     SistemaArquivos o-- "0..*" DescritorArquivo : tabela global
     PCB o-- "0..*" DescritorArquivo : descritores locais
     DescritorArquivo --> NoArquivo : arquivo aberto
-    Sistema --> "|em_execucao|" TCB
-    Sistema --> "|ultima_thread|" TCB
-    Sistema --> "|evento_fim_fatia|" Evento
+    Sistema *-- CPU
+    Sistema *-- GrupoChamadas
+    GrupoChamadas <|-- ChamadasProcessamento
+    GrupoChamadas <|-- ChamadasES
+    GrupoChamadas <|-- ChamadasArquivos
+    GrupoChamadas ..> ResultadoPasso
+    CPU --> Escalonador
+    CPU --> "|em_execucao|" TCB
+    CPU --> "|ultima_thread|" TCB
+    CPU --> "|fim da fatia|" Evento
     Sistema *-- Processo
-    Sistema --> "|_tratadores|" ResultadoPasso
+    CPU ..> ResultadoPasso
 
     Escalonador *-- PoliticaEscalonamento
     PoliticaEscalonamento <|-- PoliticaFCFS
@@ -633,7 +676,7 @@ O diagrama inclui as classes implementadas: `SistemaArquivos` mantém o FCB simp
 2. **Fila de eventos com heap**: Eficiência O(log n) para agendamento.
 3. **Cancelamento de eventos**: Permite preempção sem reorganizar heap.
 4. **Tratadores registráveis**: Permite adicionar suporte a novos tipos de passo sem modificar core.
-5. **Separação mecanismo-política**: `Escalonador` (mecanismo) vs `Politica*` (políticas).
+5. **Separação mecanismo-política**: `Escalonador`, `GerenciadorMemoria` e `Dispositivo` (mecanismos) vs políticas abstratas substituíveis.
 6. **Transições validadas**: Toda mudança de estado passa por `mudar_estado()`, que registra no log.
 7. **Estado do PCB derivado**: PCB não tem estado próprio; deriva do estado das threads.
 8. **Contabilização granular**: Tempos são acumulados no nível de thread, agregados no processo.

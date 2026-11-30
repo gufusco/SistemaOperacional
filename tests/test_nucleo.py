@@ -24,18 +24,10 @@ class TestEvento(unittest.TestCase):
         self.assertFalse(e1 < e2)
         self.assertTrue(e2 < e1)
     
-    def test_evento_ordenacao_mesmo_tempo_prioridade(self):
-        """Testa que mesmo tempo ordena por prioridade."""
-        e1 = Evento(10, "CPU", lambda: None, prioridade=1)
-        e2 = Evento(10, "IO", lambda: None, prioridade=0)
-        
-        self.assertTrue(e2 < e1)  # e2 (prio 0) deve vir antes de e1 (prio 1)
-        self.assertFalse(e1 < e2)
-    
     def test_evento_ordenacao_mesmo_tempo_prio_ordem_criacao(self):
         """Testa desempate por ordem de criação."""
-        e1 = Evento(10, "CPU", lambda: None, prioridade=0, ordem=0)
-        e2 = Evento(10, "IO", lambda: None, prioridade=0, ordem=1)
+        e1 = Evento(10, "CPU", lambda: None, ordem=0)
+        e2 = Evento(10, "IO", lambda: None, ordem=1)
         self.assertFalse(e2 < e1)
 
 
@@ -46,7 +38,6 @@ class TestFilaEventos(unittest.TestCase):
         """Testa fila vazia no início."""
         fila = FilaEventos()
         self.assertTrue(fila.vazia())
-        self.assertEqual(len(fila), 0)
     
     def test_agendar_evento(self):
         """Testa agendamento de evento."""
@@ -54,7 +45,6 @@ class TestFilaEventos(unittest.TestCase):
         evento = fila.agendar(10, "CPU", lambda: None, "teste")
         
         self.assertFalse(fila.vazia())
-        self.assertEqual(len(fila), 1)
         self.assertIsInstance(evento, Evento)
     
     def test_proximo_evento_ordem_tempo(self):
@@ -96,7 +86,7 @@ class TestFilaEventos(unittest.TestCase):
         fila.cancelar(e3)
         
         evento = fila.proximo()
-        self.assertEqual(evento.id, e2.id)
+        self.assertIs(evento, e2)
 
 
 class TestRelogio(unittest.TestCase):
@@ -213,22 +203,6 @@ class TestSimulacao(unittest.TestCase):
         
         self.assertEqual(contador[0], 3)
         self.assertEqual(sim.relogio.agora, 10)
-    
-    def test_executar_com_limite(self):
-        """Testa execução com limite de eventos."""
-        sim = Simulacao()
-        contador = [0]
-        
-        def acao():
-            contador[0] += 1
-        
-        sim.agendar_em_instante(0, "CPU", acao)
-        sim.agendar_em_instante(5, "IO", acao)
-        sim.agendar_em_instante(10, "MEM", acao)
-        
-        sim.executar(limite=2)
-        
-        self.assertEqual(contador[0], 2)
     
     def test_executar_seguranca_limite_eventos(self):
         """Testa aborto por limite de segurança."""

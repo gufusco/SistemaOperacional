@@ -168,6 +168,7 @@ class Processo:
 
     def admitir(self, clock, log):
         """Admissão: processo e threads saem de NOVO para PRONTO."""
+        self.pcb.instante_criacao = clock
         self.pcb.mudar_estado(Estado.PRONTO, "admissao do processo", clock, log)
         for tcb in self.pcb.threads:
             tcb.mudar_estado(Estado.PRONTO, "admissao da thread", clock, log)

@@ -8,7 +8,6 @@ class PoliticaEscalonamento(ABC):
     
     def __init__(self):
         self.nome = "base"
-        self.preemptiva_por_prioridade = False
     
     @abstractmethod
     def adicionar(self, tcb, ordem):
@@ -28,11 +27,6 @@ class PoliticaEscalonamento(ABC):
     @abstractmethod
     def vazia(self):
         """Retorna True se a fila está vazia."""
-        pass
-    
-    @abstractmethod
-    def __len__(self):
-        """Retorna o número de elementos na fila."""
         pass
     
     def quantum(self):
@@ -73,10 +67,6 @@ class PoliticaFCFS(PoliticaEscalonamento):
     def vazia(self):
         """Verifica se a fila está vazia."""
         return len(self._fila) == 0
-    
-    def __len__(self):
-        """Retorna tamanho da fila."""
-        return len(self._fila)
 
 
 class PoliticaRoundRobin(PoliticaEscalonamento):
@@ -112,10 +102,6 @@ class PoliticaRoundRobin(PoliticaEscalonamento):
         """Verifica se a fila está vazia."""
         return len(self._fila) == 0
     
-    def __len__(self):
-        """Retorna tamanho da fila."""
-        return len(self._fila)
-    
     def quantum(self):
         """Retorna o quantum de tempo."""
         return self._quantum
@@ -127,21 +113,17 @@ class PoliticaPrioridade(PoliticaEscalonamento):
     def __init__(self):
         super().__init__()
         self.nome = "prioridade"
-        self.preemptiva_por_prioridade = True
         self._heap = []
-        self._tamanho = 0
     
     def adicionar(self, tcb, ordem):
         """Adiciona à fila de prioridade usando heap."""
         prioridade = tcb.processo.pcb.prioridade
         heapq.heappush(self._heap, (prioridade, ordem, tcb.id, tcb))
-        self._tamanho += 1
     
     def retirar_proximo(self):
         """Remove e retorna o TCB com maior prioridade (menor número)."""
         if self._heap:
             _, _, _, tcb = heapq.heappop(self._heap)
-            self._tamanho -= 1
             return tcb
         return None
     
@@ -155,10 +137,6 @@ class PoliticaPrioridade(PoliticaEscalonamento):
     def vazia(self):
         """Verifica se a fila está vazia."""
         return len(self._heap) == 0
-    
-    def __len__(self):
-        """Retorna tamanho da fila."""
-        return self._tamanho
     
     def deve_preemptar(self, em_execucao, candidato):
         """Retorna True se candidato tem prioridade ESTRITAMENTE menor."""
@@ -247,7 +225,3 @@ class Escalonador:
     def deve_preemptar(self, em_execucao, candidato):
         """Verifica se candidato deve preemptar quem está em execução."""
         return self._politica.deve_preemptar(em_execucao, candidato)
-    
-    def nome_politica(self):
-        """Retorna o nome da política."""
-        return self._politica.nome
