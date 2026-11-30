@@ -34,7 +34,7 @@ class TestMetricas(unittest.TestCase):
         
         # Verifica métricas
         self.assertEqual(metricas.tempo_total, 8)
-        self.assertEqual(metricas.trocas_contexto, 0)
+        self.assertEqual(metricas.trocas_contexto, 1)
         self.assertAlmostEqual(metricas.utilizacao_cpu, 1.0, places=2)
         self.assertAlmostEqual(metricas.throughput, 2 / 8, places=4)
         

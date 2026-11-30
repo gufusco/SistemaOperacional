@@ -1,0 +1,58 @@
+{
+  "base": {
+    "politica": "fcfs",
+    "quantum": null,
+    "troca_contexto": 1,
+    "tamanho_pagina": 4096,
+    "molduras": 8,
+    "tempo_falta_pagina": 5,
+    "tempo_disco": 10,
+    "tempo_terminal": 3,
+    "semente": 0
+  },
+  "experimentos": [
+    {
+      "id": "1_politicas",
+      "titulo": "Comparação das políticas de escalonamento",
+      "cargas": ["mista", "cpu_bound", "io_bound"],
+      "varia": ["politica", "quantum"],
+      "cenarios": [
+        {"nome": "FCFS", "politica": "fcfs"},
+        {"nome": "RR (q=4)", "politica": "rr", "quantum": 4},
+        {"nome": "Prioridade", "politica": "prioridade"}
+      ],
+      "por_processo": true
+    },
+    {
+      "id": "2_quantum",
+      "titulo": "Efeito do quantum no Round Robin",
+      "cargas": ["mista", "cpu_bound"],
+      "fixos": {"politica": "rr"},
+      "varia": ["quantum"],
+      "cenarios": [
+        {"nome": "q=1", "quantum": 1},
+        {"nome": "q=2", "quantum": 2},
+        {"nome": "q=4", "quantum": 4},
+        {"nome": "q=8", "quantum": 8},
+        {"nome": "q=16", "quantum": 16},
+        {"nome": "q=32", "quantum": 32}
+      ]
+    },
+    {
+      "id": "3_memoria",
+      "titulo": "Efeito do número de molduras",
+      "cargas": ["mista"],
+      "varia": ["molduras"],
+      "cenarios": [
+        {"nome": "1", "molduras": 1},
+        {"nome": "2", "molduras": 2},
+        {"nome": "4", "molduras": 4},
+        {"nome": "6", "molduras": 6},
+        {"nome": "8", "molduras": 8},
+        {"nome": "10", "molduras": 10},
+        {"nome": "12", "molduras": 12},
+        {"nome": "16", "molduras": 16}
+      ]
+    }
+  ]
+}

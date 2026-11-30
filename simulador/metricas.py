@@ -26,7 +26,7 @@ class Metricas:
                 resposta = (tcb.instante_primeira_cpu - tcb.instante_chegada
                            if tcb.instante_primeira_cpu is not None else -1)
                 
-                self.metricas_threads[tcb.id] = {
+                self.metricas_threads[tcb.nome] = {
                     "thread_id": tcb.id,
                     "processo_id": pid,
                     "retorno": retorno,
@@ -37,7 +37,7 @@ class Metricas:
             
             # Métricas do processo (agregadas das threads)
             if threads_do_proc:
-                retorno_proc = processo.instante_fim - processo.chegada
+                retorno_proc = processo.instante_fim - processo.pcb.instante_criacao
                 espera_proc = sum(tcb.tempo_espera_total for tcb, _, _ in threads_do_proc)
                 resposta_proc = min((r for _, _, r in threads_do_proc if r >= 0), default=-1)
                 
@@ -57,9 +57,8 @@ class Metricas:
                                if self.tempo_total > 0 else 0)
         
         # Sobrecarga de troca de contexto
-        self.trocas_contexto = self.sistema.trocas_contexto
-        self.tempo_troca_total = self.sistema.tempo_troca_total
-        self.sobrecarga_troca = self.tempo_troca_total
+        self.trocas_contexto = self.sistema.cpu.trocas_contexto
+        self.tempo_troca_total = self.sistema.cpu.tempo_troca_total
         self.utilizacao_sobrecarga = (self.tempo_troca_total / self.tempo_total
                                      if self.tempo_total > 0 else 0)
         
@@ -76,7 +75,6 @@ class Metricas:
                             if self.referencias_totais else 0.0)
 
         self.utilizacao_dispositivos = {}
-        # Utilização de dispositivos (vazia por enquanto)
 
         # Calcula utilizacao de dispositivos
         for nome, dispositivo in self.sistema.dispositivos.items():
@@ -92,7 +90,6 @@ class Metricas:
             "utilizacao_cpu": round(self.utilizacao_cpu, 4),
             "trocas_contexto": self.trocas_contexto,
             "tempo_troca_total": self.tempo_troca_total,
-            "sobrecarga_troca": self.sobrecarga_troca,
             "utilizacao_sobrecarga": round(self.utilizacao_sobrecarga, 4),
             "throughput": round(self.throughput, 4),
             "referencias_totais": self.referencias_totais,
@@ -118,7 +115,6 @@ class Metricas:
         linhas.append(f"  Utilização CPU:           {self.utilizacao_cpu:.2%}")
         linhas.append(f"  Trocas de contexto:       {self.trocas_contexto}")
         linhas.append(f"  Tempo de troca total:     {self.tempo_troca_total} u.t.")
-        linhas.append(f"  Sobrecarga de troca:      {self.sobrecarga_troca} u.t.")
         linhas.append(f"  Utilização sobrecarga:    {self.utilizacao_sobrecarga:.2%}")
         linhas.append(f"  Throughput:               {self.throughput:.4f} proc/u.t.")
         linhas.append(f"  Referências totais:       {self.referencias_totais}")
@@ -144,10 +140,10 @@ class Metricas:
         linhas.append("-" * 70)
         linhas.append(f"{'TID':>4} {'PID':>4} {'Retorno':>10} {'Espera':>10} {'Resposta':>10}")
         linhas.append("-" * 70)
-        for tid in sorted(self.metricas_threads.keys()):
-            m = self.metricas_threads[tid]
+        for m in sorted(self.metricas_threads.values(),
+                        key=lambda m: (m["processo_id"], m["thread_id"])):
             linhas.append(
-                f"{tid:>4} {m['processo_id']:>4} {m['retorno']:>10} "
+                f"{m['thread_id']:>4} {m['processo_id']:>4} {m['retorno']:>10} "
                 f"{m['espera']:>10} {m['resposta']:>10}"
             )
         linhas.append("")

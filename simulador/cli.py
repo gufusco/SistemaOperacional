@@ -6,7 +6,7 @@ from pathlib import Path
 from simulador.configuracao import Configuracao, ErroConfiguracao
 from simulador.carga import carregar_carga, ErroCarga
 from simulador.sistema import Sistema
-from simulador.metricas import Metricas
+from simulador.nucleo import ErroSimulacao
 
 
 def main(argv=None) -> int:
@@ -132,23 +132,14 @@ def main(argv=None) -> int:
     except ErroCarga as e:
         print(f"erro: {e}", file=sys.stderr)
         return 2
-    except Exception as e:
-        print(f"erro: {e}", file=sys.stderr)
-        return 2
     
     # Cria e executa sistema
     try:
         sistema = Sistema(config, carga)
-        sistema.executar()
-    except (RuntimeError, NotImplementedError) as e:
+        metricas = sistema.executar()
+    except ErroSimulacao as e:
         print(f"erro: {e}", file=sys.stderr)
         return 2
-    except Exception as e:
-        print(f"erro: {e}", file=sys.stderr)
-        return 2
-    
-    # Calcula métricas
-    metricas = Metricas(sistema)
     
     # Gera saída
     log_linhas = sistema.simulacao.log.linhas()
@@ -156,24 +147,27 @@ def main(argv=None) -> int:
     metricas_texto = metricas.como_texto()
     metricas_dict = metricas.como_dict()
     
-    if args.log:
-        # Log vai para arquivo
-        log_path = Path(args.log)
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(log_path, 'w', encoding='utf-8') as f:
-            f.write(log_texto)
-        # Stdout traz só as métricas
-        print(metricas_texto)
-    else:
-        # Log na saída padrão
+    # Grava os arquivos antes de imprimir, para não exibir resultados parciais
+    try:
+        if args.log:
+            _gravar(args.log, log_texto + '\n')
+        if args.metricas_json:
+            _gravar(args.metricas_json,
+                    json.dumps(metricas_dict, indent=2, ensure_ascii=False))
+    except OSError as e:
+        print(f"erro: nao foi possivel gravar {e.filename}: {e.strerror}",
+              file=sys.stderr)
+        return 2
+
+    if not args.log:
         print(log_texto)
-        print(metricas_texto)
-    
-    # Métricas JSON
-    if args.metricas_json:
-        metricas_path = Path(args.metricas_json)
-        metricas_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(metricas_path, 'w', encoding='utf-8') as f:
-            json.dump(metricas_dict, f, indent=2, ensure_ascii=False)
-    
+    print(metricas_texto)
+
     return 0
+
+
+def _gravar(caminho, texto):
+    """Grava um arquivo de saída, criando os diretórios necessários."""
+    caminho = Path(caminho)
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    caminho.write_text(texto, encoding='utf-8')

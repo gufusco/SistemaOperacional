@@ -71,9 +71,17 @@ python -m unittest discover -s tests -t . -v
 
 Resultado esperado:
 ```
-Ran 180 tests in ~0.1s
+Ran 205 tests in ~0.8s
 OK
 ```
+
+## Experimentos
+
+```bash
+python -m experimentos.executar
+```
+
+Executa os três experimentos descritos em `experimentos/configuracoes.json` (políticas, quantum e molduras), imprime as tabelas e grava CSV e Markdown em `saida/experimentos/` (não versionada; `--saida` muda a pasta). Cada cenário só pode alterar os parâmetros listados em `varia`; os demais ficam constantes. O comando de cada execução sai junto com a tabela.
 
 ## Cargas Disponíveis
 
@@ -83,7 +91,11 @@ As cargas de teste estão em `cargas/`:
 |---------|-----------|-----------|---------|-------------------|
 | `verificacao_fcfs.json` | Teste FCFS simples | 2 | 1 cada | Retorno P1=5, P2=7; Espera P1=0, P2=4 |
 | `verificacao_threads.json` | Teste com múltiplas threads | 2 | 1 + 2 threads | Validação de escalonamento de threads |
-| `cpu_bound.json` | Carga CPU-bound | 6 | múltiplas | Teste de preempção por prioridade |
+| `cpu_bound.json` | Limitada por CPU | 6 | 1 a 2 cada | CPU de 68% a 96%, sem E/S |
+| `io_bound.json` | Limitada por E/S: surtos curtos, disco, terminal, E/S assíncrona e arquivos | 6 | 1 a 2 cada | CPU de 31% a 35%, disco de 88% a 97% |
+| `mista.json` | CPU, E/S, memória (16 páginas distintas) e arquivos | 6 | 1 a 2 cada | CPU de 63% a 78%, disco de 40% a 49%; `--molduras 4` garante substituição de páginas nas três políticas |
+
+As faixas de utilização valem para `--troca-contexto 1`, demais parâmetros no padrão, com FCFS, RR (quantum 2 e 8) e prioridade.
 
 ## Formato da Carga JSON
 
@@ -125,8 +137,8 @@ As cargas de teste estão em `cargas/`:
 | `CPU` | `duracao` (int) | ✓ Sim | Consome N u.t. de CPU |
 | `MEM` | `endereco` (int) | Suportado | Referência lógica; usa paginação FIFO global e pode bloquear por falta de página |
 | `IO` | `dispositivo` (disco/terminal), `tamanho` (int) | ✓ Sim | E/S bloqueante; duração = tempo_base × tamanho (padrão 1) |
-| `IO_ASYNC` | `dispositivo`, `rotulo` (str) | ✓ Sim | E/S não bloqueante; submete uma unidade e continua; flag de conclusão |
-| `AWAIT` | `rotulo` (str) | ✓ Sim | Aguarda conclusão de IO_ASYNC; bloqueia se não concluído (sem polling) |
+| `IO_ASYNC` | `dispositivo`, `rotulo` (str) | ✓ Sim | E/S não bloqueante; submete uma unidade e continua |
+| `AWAIT` | `rotulo` (str) | ✓ Sim | Aguarda todas as operações IO_ASYNC pendentes com o rótulo, criadas na própria thread; bloqueia sem polling |
 | `ARQ_CRIAR` | `caminho`, `arquivo_tipo`, `permissoes` opcional | ✓ Sim | Cria arquivo/diretório (permissões padrão `rw`) |
 | `ARQ_ABRIR` | `caminho`, `modo` (r/w), `rotulo` (str) | ✓ Sim | Abre; `w` exige existente, trunca e começa no byte 0 |
 | `ARQ_ESCREVER` | `rotulo`, `bytes` (int) | ✓ Sim | Escreve e bloqueia no disco |
@@ -135,7 +147,7 @@ As cargas de teste estão em `cargas/`:
 | `ARQ_REMOVER` | `caminho` (str) | ✓ Sim | Remove arquivo ou diretório vazio |
 | `ARQ_LISTAR` | `caminho` (str) | ✓ Sim | Lista nomes ordenados de diretório |
 
-**Nota:** `READ`/`WRITE` usam o disco e bloqueiam; a duração é `tempo_base × bytes efetivamente lidos/escritos` (sem E/S para zero bytes). A árvore começa com `/`, usa blocos lógicos de 4 bytes e alocação encadeada. Descritores ficam no PCB e a tabela global permite aberturas por processos diferentes. Caminhos são absolutos; erros operacionais são exceções específicas e a CLI termina com erro.
+**Nota:** `READ`/`WRITE` usam o disco e bloqueiam; a duração é `tempo_base × bytes efetivamente lidos/escritos` (sem E/S para zero bytes). A árvore começa com `/`, usa blocos lógicos de 4 bytes e alocação encadeada. Descritores ficam no PCB e a tabela global permite aberturas por processos diferentes. Caminhos são absolutos; uma operação inválida (caminho inexistente, descritor fechado, permissão negada) não encerra a simulação: gera `ARQ_ERRO` no log, coloca `-1` em `R0` e a thread prossegue.
 
 ## Formato do Log
 
@@ -153,7 +165,7 @@ CONFIG politica=fcfs
 [t=0] DESPACHO thread=P1.T1 | P1.T1 despachada
 ```
 
-O log começa com bloco CONFIG com todos os parâmetros usados. Tipos de eventos incluem: CHEGADA, ADMISSAO, DESPACHO, TROCA_INICIO, TROCA_FIM, PREEMPCAO, QUANTUM_FIM, BLOQUEIO, DESBLOQUEIO, FALTA_PAGINA, PAGINA_CARREGADA, IO_INICIO, IO_FIM, INTERRUPCAO, ESTADO e FINALIZACAO.
+O log começa com bloco CONFIG com todos os parâmetros usados. Tipos de eventos incluem: CHEGADA, ADMISSAO, DESPACHO, TROCA_INICIO, TROCA_FIM, PREEMPCAO, QUANTUM_FIM, BLOQUEIO, DESBLOQUEIO, FALTA_PAGINA, PAGINA_CARREGADA, PAGINA_SUBSTITUIDA, ACERTO_PAGINA, CARGA_ADIADA, QUADRO_LIBERADO, ARQ_*, ARQ_ERRO, IO_INICIO, IO_FIM, INTERRUPCAO, ESTADO e FINALIZACAO.
 
 ## Métricas e Definições
 
@@ -164,9 +176,8 @@ Calculadas e exibidas ao final da simulação:
 | **Tempo total** | Instante final do relógio (último evento) |
 | **Tempo CPU útil** | Soma de todas as durações executadas (passos CPU) |
 | **Utilização CPU** | Tempo CPU útil / Tempo total |
-| **Trocas de contexto** | Número de mudanças de thread na CPU |
+| **Trocas de contexto** | Número de mudanças de thread na CPU, inclusive com custo zero |
 | **Tempo de troca total** | Soma de todos os custo de troca de contexto |
-| **Sobrecarga de troca** | Igual a tempo de troca total |
 | **Utilização sobrecarga** | Tempo de troca / Tempo total |
 | **Throughput** | Processos concluídos / Tempo total |
 | **Retorno** | Instante de conclusão - instante de chegada (por processo e thread) |
@@ -185,6 +196,10 @@ Calculadas e exibidas ao final da simulação:
 2. **Desempate**: ordem de entrada na fila de prontos, depois id de thread.
 3. **Troca de contexto**: custo cobrado quando a CPU muda de thread (também entre threads do mesmo processo); não cobrada na 1ª vez que uma thread executa.
 4. **Preempção durante a troca de contexto**: a troca não é interrompida. Ao final dela (`TROCA_FIM`), se algum pronto tiver prioridade estritamente maior que a thread escolhida, ela volta para a fila de prontos e o despacho é refeito (nova troca é cobrada).
+5. **Fim e chegada simultâneos**: se uma thread termina seu último passo no instante em que chega outra mais prioritária, ela finaliza, sem preempção.
+6. **Página fixada**: uma página recém-carregada não pode ser vítima até que as threads que a esperavam refaçam a referência. A política escolhe entre as demais; se todas estiverem fixadas, a carga é adiada (`CARGA_ADIADA`).
+7. **Fim do processo**: arquivos abertos são fechados e os quadros são liberados.
+8. **Registradores**: `R0` resultado da última operação de arquivo (`-1` em erro), `R1` último endereço físico, `R2` unidades de CPU usadas, `R3` quantidade de bloqueios.
 
 ## Material Externo
 
@@ -198,8 +213,7 @@ SO/
 ├── docs/
 │   ├── DESIGN.md                 # Decisões de design (contrato)
 │   ├── ARQUITETURA.md            # Descrição de módulos e diagrama
-│   ├── RELATORIO_INTERMEDIARIO.md # Progresso, limitações, plano
-│   └── GUIA_DE_ESTUDO.md         # Guia para apresentação
+│   └── RELATORIO_INTERMEDIARIO.md # Progresso, limitações, plano
 ├── simulador/
 │   ├── __main__.py               # Ponto de entrada
 │   ├── __init__.py
@@ -209,27 +223,38 @@ SO/
 │   ├── escalonamento.py          # Políticas (FCFS, RR, Prioridade)
 │   ├── configuracao.py           # Configuração validada
 │   ├── carga.py                  # Carregador e validador de carga JSON
-│   ├── sistema.py                # Núcleo da CPU (integração)
+│   ├── sistema.py                # Composição dos componentes
+│   ├── cpu.py                    # Despacho, troca de contexto e preempção
+│   ├── chamadas.py               # Tratadores dos passos da carga
+│   ├── arquivos.py               # Sistema de arquivos
 │   ├── memoria.py                # Paginação e substituição FIFO global
 │   ├── es.py                     # Dispositivos de disco e terminal
 │   └── metricas.py               # Cálculo de métricas
 ├── cargas/
 │   ├── verificacao_fcfs.json     # Teste FCFS
 │   ├── verificacao_threads.json  # Teste com threads
-│   └── cpu_bound.json            # Teste CPU-bound
+│   ├── cpu_bound.json            # Limitada por CPU
+│   ├── io_bound.json             # Limitada por E/S
+│   └── mista.json                # CPU, E/S, memória e arquivos
 ├── tests/
 │   ├── __init__.py
+│   ├── test_arquivos.py
 │   ├── test_cli.py
 │   ├── test_carga.py
+│   ├── test_cargas.py
 │   ├── test_configuracao.py
 │   ├── test_escalonamento.py
 │   ├── test_memoria.py
 │   ├── test_es.py
+│   ├── test_experimentos.py
 │   ├── test_metricas.py
+│   ├── test_regressoes.py
 │   ├── test_nucleo.py
 │   ├── test_processos.py
 │   └── test_sistema.py
-├── experimentos/                 # (vazio, planejado)
+├── experimentos/
+│   ├── configuracoes.json        # Cenários e parâmetros fixos
+│   └── executar.py               # Executa e gera as tabelas
 └── .gitignore
 
 ```

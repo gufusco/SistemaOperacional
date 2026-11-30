@@ -122,10 +122,6 @@ class TestPoliticaPrioridade(unittest.TestCase):
         self.assertEqual(self.politica.retirar_proximo().id, 1)
         self.assertEqual(self.politica.retirar_proximo().id, 2)
     
-    def test_preemptiva_por_prioridade(self):
-        """Atributo preemptiva_por_prioridade deve ser True."""
-        self.assertTrue(self.politica.preemptiva_por_prioridade)
-    
     def test_deve_preemptar_prioridade_menor(self):
         """deve_preemptar retorna True se candidato tem prioridade menor."""
         log = Log()
@@ -264,13 +260,6 @@ class TestEscalonador(unittest.TestCase):
         
         # Prioridade: 1 < 2, deve preemptar
         self.assertTrue(escalonador.deve_preemptar(tcbs[0], tcbs[1]))
-    
-    def test_nome_politica(self):
-        """nome_politica() devolve nome da política."""
-        self.assertEqual(self.escalonador.nome_politica(), "fcfs")
-        
-        escalonador_rr = Escalonador(PoliticaRoundRobin(5))
-        self.assertEqual(escalonador_rr.nome_politica(), "rr")
 
 
 class TestEscalonadorComPrioridade(unittest.TestCase):

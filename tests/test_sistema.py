@@ -415,10 +415,10 @@ class TestSistema(unittest.TestCase):
         self.assertNotIn("PREEMPCAO", log_texto)
 
     def test_preempcao_prioridade_no_fim_exato_da_fatia(self):
-        """P1 (prio 5, CPU 3) é preemptado em t=3 por P2 (prio 1, CPU 2).
+        """P1 (prio 5, CPU 3) termina em t=3, quando chega P2 (prio 1, CPU 2).
 
-        A fatia de P1 acaba no mesmo instante da chegada; P1 não pode repetir o passo.
-        Esperado: P1 0-3, P2 3-5, P1 finaliza em 5 sem executar mais CPU.
+        A fatia de P1 acaba no mesmo instante da chegada: P1 finaliza, sem preempção.
+        Esperado: P1 0-3 (finaliza em 3), P2 3-5.
         """
         config = Configuracao(politica="prioridade")
         config.validar()
@@ -433,8 +433,9 @@ class TestSistema(unittest.TestCase):
         metricas = sistema.executar()
 
         self.assertEqual(metricas.tempo_total, 5)
-        self.assertEqual(metricas.metricas_processos[1]["retorno"], 5)
+        self.assertEqual(metricas.metricas_processos[1]["retorno"], 3)
         self.assertEqual(metricas.metricas_processos[2]["retorno"], 2)
+        self.assertNotIn("PREEMPCAO", "\n".join(sistema.simulacao.log.linhas()))
         self.assertAlmostEqual(metricas.utilizacao_cpu, 1.0)
 
     def test_log_identifica_threads_de_processos_diferentes(self):
